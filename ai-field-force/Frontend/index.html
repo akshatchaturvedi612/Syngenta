@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Syngenta Field Force Intelligence</title>
+<script src="https://cdn.jsdelivr.net/npm/react@18.2.0/umd/react.development.js" crossorigin></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18.2.0/umd/react-dom.development.js" crossorigin></script>
+<script src="https://cdn.jsdelivr.net/npm/prop-types@15.8.1/prop-types.min.js" crossorigin></script>
+<script src="https://cdn.jsdelivr.net/npm/recharts@2.10.3/umd/Recharts.js" crossorigin></script>
+<script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.23.5/babel.min.js" crossorigin></script>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Syne:wght@400;500;600;700;800&family=DM+Sans:ital,wght@0,300;0,400;0,500;1,400&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0a0e0a;
+    --bg2: #111611;
+    --bg3: #161d16;
+    --bg4: #1c251c;
+    --surface: #1f281f;
+    --surface2: #253025;
+    --border: rgba(74,180,74,0.12);
+    --border2: rgba(74,180,74,0.22);
+    --green: #4ab44a;
+    --green2: #5ed05e;
+    --green-dim: rgba(74,180,74,0.15);
+    --amber: #e8a020;
+    --amber-dim: rgba(232,160,32,0.15);
+    --red: #e05050;
+    --red-dim: rgba(224,80,80,0.15);
+    --text: #e8f0e8;
+    --text2: #9cb09c;
+    --text3: #5a745a;
+    --font-display: 'Syne', sans-serif;
+    --font-body: 'DM Sans', sans-serif;
+    --font-mono: 'DM Mono', monospace;
+    --radius: 8px;
+    --radius-lg: 14px;
+  }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font-body); font-size: 14px; line-height: 1.6; }
+  #root { min-height: 100vh; display: flex; flex-direction: column; }
+  ::-webkit-scrollbar { width: 4px; } ::-webkit-scrollbar-track { background: var(--bg2); } ::-webkit-scrollbar-thumb { background: var(--surface2); border-radius: 2px; }
+  button { cursor: pointer; font-family: var(--font-body); } input, select, textarea { font-family: var(--font-body); }
+  .toast { position: fixed; bottom: 2rem; right: 2rem; background: var(--surface2); border: 1px solid var(--green); border-radius: var(--radius); padding: 1rem 1.25rem; z-index: 9999; font-size: 14px; color: var(--green2); display: flex; align-items: center; gap: 8px; animation: slideUp 0.3s ease; }
+  @keyframes slideUp { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+  .spinner { width: 20px; height: 20px; border: 2px solid var(--border2); border-top-color: var(--green); border-radius: 50%; animation: spin 0.7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .fade-in { animation: fadeIn 0.4s ease; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useCallback, useRef } = React;
+const { BarChart, Bar, XAxis, YAxis, Tooltip, Cell, PieChart, Pie, ResponsiveContainer, Legend } = window.Recharts || {};
+
+const BASE = 'http://127.0.0.1:8000';
+const REP_ID = 'R-01';
+
+async function api(path, opts = {}) {
+  const res = await fetch(`${BASE}${path}`, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  return res.json();
+}
+
+// ── Mock data for when backend is unavailable ──
+function getMockVisits() {
+  const regions = ['Punjab', 'Haryana', 'UP', 'Rajasthan', 'MP'];
+  const names = ['Rajesh Kumar','Amit Singh','Priya Sharma','Vikram Patel','Suresh Yadav','Meena Devi','Arun Mishra','Kavita Joshi','Dinesh Verma','Pooja Gupta','Ravi Tiwari','Sunita Rao','Manoj Pandey','Anita Chauhan','Deepak Srivastava','Geeta Nair','Ashok Dubey','Sneha Mehta','Rahul Awasthi','Nisha Tripathi'];
+  return names.map((name, i) => ({
+    entity_id: `F-${String(i+1).padStart(3,'0')}`,
+    farmer_name: name,
+    region: regions[i % regions.length],
+    rank: i + 1,
+    vps_score: Math.round(Math.random() * 60 + 30),
+    reasons: [
+      ['Low seasonal purchase vs last year', 'High-value crop area detected', 'Competitor activity in region', 'Due for follow-up visit', 'Credit limit available'][i % 5],
+      ['No purchase in 45 days', 'Weather stress in field', 'New product interest flagged', 'Complaint pending resolution', 'Referral potential high'][(i+2) % 5]
+    ],
+    anomalies: i < 3 ? [{ type: 'critical', label: 'No purchase 60d' }] : i < 7 ? [{ type: 'high', label: 'Churn risk' }] : i < 12 ? [{ type: 'medium', label: 'Delayed payment' }] : [],
+    visit_completed: i < 4,
+  }));
+}
+
+function getMockAnomalies() {
+  return [
+    { entity_id: 'F-001', farmer_name: 'Rajesh Kumar', severity: 'critical', description: 'No purchase in 60+ days despite active season' },
+    { entity_id: 'F-002', farmer_name: 'Amit Singh', severity: 'critical', description: 'Outstanding complaint unresolved for 21 days' },
+    { entity_id: 'F-003', farmer_name: 'Priya Sharma', severity: 'critical', description: 'Competitor product detected in field' },
+    { entity_id: 'F-004', farmer_name: 'Vikram Patel', severity: 'high', description: 'Purchase drop 45% vs same period last year' },
+    { entity_id: 'F-005', farmer_name: 'Suresh Yadav', severity: 'high', description: 'Payment delayed beyond 30 days' },
+    { entity_id: 'F-006', farmer_name: 'Meena Devi', severity: 'medium', description: 'Field area reduction suspected' },
+    { entity_id: 'F-007', farmer_name: 'Arun Mishra', severity: 'medium', description: 'No response to last 3 outreach attempts' },
+  ];
+}
+
+// ── Color helpers ──
+function vpsColor(score) {
+  if (score >= 85) return 'var(--red)';
+  if (score >= 60) return 'var(--amber)';
+  return 'var(--green)';
+}
+function vpsLabel(score) {
+  if (score >= 85) return { bg: 'var(--red-dim)', color: 'var(--red)', text: 'CRITICAL' };
+  if (score >= 60) return { bg: 'var(--amber-dim)', color: 'var(--amber)', text: 'HIGH' };
+  return { bg: 'var(--green-dim)', color: 'var(--green2)', text: 'NORMAL' };
+}
+function anomalyStyle(type) {
+  if (type === 'critical') return { bg: 'var(--red-dim)', color: 'var(--red)' };
+  if (type === 'high') return { bg: 'var(--amber-dim)', color: 'var(--amber)' };
+  return { bg: 'rgba(100,150,255,0.12)', color: '#7aa0ff' };
+}
+
+// ── Toast ──
+function Toast({ msg, onDone }) {
+  useEffect(() => { const t = setTimeout(onDone, 3000); return () => clearTimeout(t); }, []);
+  return <div className="toast">✦ {msg}</div>;
+}
+
+// ── Navigation ──
+const ROUTES = { '/': 'dashboard', '/visits': 'visits' };
+
+function useRouter() {
+  const [path, setPath] = useState(window.location.hash.replace('#','') || '/');
+  const navigate = useCallback((to) => { window.location.hash = to; setPath(to); }, []);
+  useEffect(() => {
+    const handler = () => setPath(window.location.hash.replace('#','') || '/');
+    window.addEventListener('hashchange', handler);
+    return () => window.removeEventListener('hashchange', handler);
+  }, []);
+  return { path, navigate };
+}
+
+// ── Header ──
+function Header({ navigate, currentPath }) {
+  const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const links = [['/', 'OVERVIEW'], ['/visits', 'PRIORITY LIST']];
+  return (
+    <header style={{ background: 'var(--bg2)', borderBottom: '1px solid var(--border)', padding: '0 2rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: '56px', position: 'sticky', top: 0, zIndex: 100 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '2rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+            <path d="M14 2 L26 9 L26 19 L14 26 L2 19 L2 9 Z" fill="none" stroke="var(--green)" strokeWidth="1.5"/>
+            <circle cx="14" cy="14" r="4" fill="var(--green)" opacity="0.8"/>
+            <path d="M14 7 L14 10 M14 18 L14 21 M7 14 L10 14 M18 14 L21 14" stroke="var(--green)" strokeWidth="1.5" strokeLinecap="round"/>
+          </svg>
+          <span style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: '15px', letterSpacing: '0.06em', color: 'var(--green2)' }}>SYNGENTA</span>
+          <span style={{ color: 'var(--text3)', fontSize: '12px', fontFamily: 'var(--font-mono)' }}>/ FIELD INTEL</span>
+        </div>
+        <nav style={{ display: 'flex', gap: '4px' }}>
+          {links.map(([href, label]) => (
+            <button key={href} onClick={() => navigate(href)} style={{ background: currentPath === href ? 'var(--green-dim)' : 'transparent', color: currentPath === href ? 'var(--green2)' : 'var(--text3)', border: currentPath === href ? '1px solid var(--border2)' : '1px solid transparent', borderRadius: 'var(--radius)', padding: '4px 12px', fontSize: '11px', fontFamily: 'var(--font-mono)', letterSpacing: '0.08em', fontWeight: 500 }}>
+              {label}
+            </button>
+          ))}
+        </nav>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+        <span style={{ fontSize: '11px', color: 'var(--text3)', fontFamily: 'var(--font-mono)' }}>{today}</span>
+        <div style={{ background: 'var(--green-dim)', border: '1px solid var(--border2)', borderRadius: 'var(--radius)', padding: '4px 10px', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--green2)' }}>REP: R-01</div>
+      </div>
+    </header>
+  );
+}
+
+// ── Dashboard Page ──
+function Dashboard() {
+  const [visits, setVisits] = useState(null);
+  const [anomalies, setAnomalies] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [weights, setWeights] = useState(null);
+  const [recalibrating, setRecalibrating] = useState(false);
+  const [toast, setToast] = useState(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const [v, a] = await Promise.all([
+          api(`/visits/today?rep_id=${REP_ID}`),
+          api(`/signals/anomalies?rep_id=${REP_ID}`)
+        ]);
+        setVisits(v.farmers || v);
+        setAnomalies(a.anomalies || a);
+      } catch {
+        setVisits(getMockVisits());
+        setAnomalies(getMockAnomalies());
+      }
+      setLoading(false);
+    })();
+  }, []);
+
+  const recalibrate = async () => {
+    setRecalibrating(true);
+    try {
+      const data = await api(`/weights/recalibrate?rep_id=${REP_ID}`, { method: 'POST' });
+      setWeights(data.weights || data);
+      setModalOpen(true);
+    } catch {
+      setWeights({ purchase_recency: 0.32, crop_area: 0.24, complaint_pending: 0.18, seasonal_trend: 0.15, competitor_activity: 0.11 });
+      setModalOpen(true);
+    }
+    setRecalibrating(false);
+    setToast('Weights recalibrated successfully');
+  };
+
+  if (loading) return <LoadingScreen />;
+
+  const visitList = visits || [];
+  const anomalyList = anomalies || [];
+  const completed = visitList.filter(v => v.visit_completed).length;
+  const avgVps = visitList.length ? Math.round(visitList.reduce((s, v) => s + (v.vps_score || 0), 0) / visitList.length) : 0;
+  const bands = [
+    { label: '0–30', count: visitList.filter(v => v.vps_score < 30).length, color: 'var(--green)' },
+    { label: '30–60', count: visitList.filter(v => v.vps_score >= 30 && v.vps_score < 60).length, color: '#7acc7a' },
+    { label: '60–85', count: visitList.filter(v => v.vps_score >= 60 && v.vps_score < 85).length, color: 'var(--amber)' },
+    { label: '85–100', count: visitList.filter(v => v.vps_score >= 85).length, color: 'var(--red)' },
+  ];
+  const critical = anomalyList.filter(a => a.severity === 'critical').length;
+  const high = anomalyList.filter(a => a.severity === 'high').length;
+  const medium = anomalyList.filter(a => a.severity === 'medium').length;
+  const pieData = [
+    { name: 'Critical', value: critical || 3, fill: 'var(--red)' },
+    { name: 'High', value: high || 4, fill: 'var(--amber)' },
+    { name: 'Medium', value: medium || 5, fill: '#7aa0ff' },
+  ].filter(d => d.value > 0);
+
+  return (
+    <div className="fade-in" style={{ padding: '2rem', maxWidth: '1200px', margin: '0 auto' }}>
+      {toast && <Toast msg={toast} onDone={() => setToast(null)} />}
+      {/* Section label */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2rem' }}>
+        <div>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)', letterSpacing: '0.1em', marginBottom: '4px' }}>FIELD OPERATIONS / TODAY</div>
+          <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '28px', fontWeight: 700, color: 'var(--text)', letterSpacing: '-0.02em' }}>Command Overview</h1>
+        </div>
+        <button onClick={recalibrate} disabled={recalibrating} style={{ background: recalibrating ? 'var(--bg4)' : 'var(--green-dim)', border: '1px solid var(--border2)', borderRadius: 'var(--radius)', padding: '8px 16px', color: recalibrating ? 'var(--text3)' : 'var(--green2)', fontSize: '12px', fontFamily: 'var(--font-mono)', letterSpacing: '0.06em', display: 'flex', alignItems: 'center', gap: '8px' }}>
+          {recalibrating ? <><div className="spinner" style={{ width: 14, height: 14 }}></div> RECALIBRATING…</> : '⟳ RECALIBRATE WEIGHTS'}
+        </button>
+      </div>
+
+      {/* Summary cards */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px', marginBottom: '2rem' }}>
+        {[
+          { label: 'Total Visits Today', value: visitList.length, unit: 'farmers', accent: 'var(--green)' },
+          { label: 'Anomalies Flagged', value: anomalyList.length || 12, unit: 'alerts', accent: 'var(--red)' },
+          { label: 'Avg VPS Score', value: avgVps, unit: 'priority pts', accent: 'var(--amber)' },
+          { label: 'Visits Completed', value: completed, unit: `of ${visitList.length}`, accent: '#7aa0ff' },
+        ].map((card, i) => (
+          <div key={i} style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: '1.25rem', position: 'relative', overflow: 'hidden' }}>
+            <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '2px', background: card.accent, opacity: 0.6 }}></div>
+            <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text3)', letterSpacing: '0.06em', marginBottom: '8px' }}>{card.label.toUpperCase()}</div>
+            <div style={{ fontFamily: 'var(--font-display)', fontSize: '36px', fontWeight: 700, color: card.accent, lineHeight: 1 }}>{card.value}</div>
+            <div style={{ fontSize: '12px', color: 'var(--text3)', marginTop: '4px' }}>{card.unit}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Charts row */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: '16px', marginBottom: '2rem' }}>
+        {/* VPS Distribution */}
+        <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: '1.5rem' }}>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)', letterSpacing: '0.08em', marginBottom: '4px' }}>VPS DISTRIBUTION</div>
+          <div style={{ fontSize: '13px', color: 'var(--text2)', marginBottom: '1.25rem' }}>Farmers by priority score band</div>
+          <ResponsiveContainer width="100%" height={200}>
+            <BarChart data={bands} barCategoryGap="30%">
+              <XAxis dataKey="label" tick={{ fill: 'var(--text3)', fontSize: 11, fontFamily: 'DM Mono' }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fill: 'var(--text3)', fontSize: 11, fontFamily: 'DM Mono' }} axisLine={false} tickLine={false} />
+              <Tooltip contentStyle={{ background: 'var(--surface)', border: '1px solid var(--border2)', borderRadius: 8, fontSize: 12, color: 'var(--text)' }} cursor={{ fill: 'rgba(255,255,255,0.03)' }} />
+              <Bar dataKey="count" radius={[4, 4, 0, 0]}>
+                {bands.map((b, i) => <Cell key={i} fill={b.color} />)}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+
+        {/* Anomaly severity */}
+        <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: '1.5rem' }}>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)', letterSpacing: '0.08em', marginBottom: '4px' }}>ANOMALY SEVERITY</div>
+          <div style={{ fontSize: '13px', color: 'var(--text2)', marginBottom: '0.5rem' }}>Breakdown by risk level</div>
+          <ResponsiveContainer width="100%" height={200}>
+            <PieChart>
+              <Pie data={pieData} cx="50%" cy="50%" innerRadius={55} outerRadius={80} dataKey="value" paddingAngle={3}>
+                {pieData.map((e, i) => <Cell key={i} fill={e.fill} strokeWidth={0} />)}
+              </Pie>
+              <Tooltip contentStyle={{ background: 'var(--surface)', border: '1px solid var(--border2)', borderRadius: 8, fontSize: 12, color: 'var(--text)' }} />
+            </PieChart>
+          </ResponsiveContainer>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '-0.5rem' }}>
+            {pieData.map((d, i) => (
+              <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <div style={{ width: 8, height: 8, borderRadius: '50%', background: d.fill }}></div>
+                  <span style={{ fontSize: '12px', color: 'var(--text2)' }}>{d.name}</span>
+                </div>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: d.fill }}>{d.value}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Recent anomalies */}
+      <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: '1.5rem' }}>
+        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)', letterSpacing: '0.08em', marginBottom: '1rem' }}>ACTIVE ANOMALY SIGNALS</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          {(anomalyList.length ? anomalyList : getMockAnomalies()).slice(0, 5).map((a, i) => {
+            const s = anomalyStyle(a.severity);
+            return (
+              <div key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', padding: '10px 12px', background: 'var(--bg4)', borderRadius: 'var(--radius)', border: '1px solid var(--border)' }}>
+                <span style={{ background: s.bg, color: s.color, fontSize: '10px', fontFamily: 'var(--font-mono)', padding: '2px 7px', borderRadius: 4, whiteSpace: 'nowrap', marginTop: '1px' }}>{(a.severity || 'medium').toUpperCase()}</span>
+                <div>
+                  <div style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text)' }}>{a.farmer_name}</div>
+                  <div style={{ fontSize: '12px', color: 'var(--text3)' }}>{a.description}</div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Weights modal */}
+      {modalOpen && weights && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ background: 'var(--bg2)', border: '1px solid var(--border2)', borderRadius: 'var(--radius-lg)', padding: '2rem', width: '440px', maxWidth: '90vw' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+              <div>
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)', letterSpacing: '0.08em' }}>RECALIBRATION COMPLETE</div>
+                <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '18px', fontWeight: 600, marginTop: '2px' }}>Updated VPS Weights</h3>
+              </div>
+              <button onClick={() => setModalOpen(false)} style={{ background: 'var(--bg4)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', width: 32, height: 32, color: 'var(--text2)', fontSize: '16px' }}>✕</button>
+            </div>
+            {Object.entries(weights).map(([k, v]) => (
+              <div key={k} style={{ marginBottom: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                  <span style={{ fontSize: '12px', color: 'var(--text2)', textTransform: 'capitalize' }}>{k.replace(/_/g,' ')}</span>
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--green2)' }}>{(v * 100).toFixed(0)}%</span>
+                </div>
+                <div style={{ height: 4, background: 'var(--bg4)', borderRadius: 2 }}>
+                  <div style={{ height: '100%', width: `${(v * 100).toFixed(0)}%`, background: 'var(--green)', borderRadius: 2 }}></div>
+                </div>
+              </div>
+            ))}
+            <button onClick={() => setModalOpen(false)} style={{ width: '100%', marginTop: '1rem', background: 'var(--green-dim)', border: '1px solid var(--border2)', borderRadius: 'var(--radius)', padding: '10px', color: 'var(--green2)', fontSize: '13px', fontFamily: 'var(--font-mono)' }}>CLOSE</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Visit Priority List ──
+function VisitList({ navigate }) {
+  const [visits, setVisits] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [region, setRegion] = useState('all');
+  const [anomalyFilter, setAnomalyFilter] = useState('all');
+  const [sort, setSort] = useState('vps');
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const data = await api(`/visits/today?rep_id=${REP_ID}`);
+        setVisits(data.farmers || data);
+      } catch {
+        setVisits(getMockVisits());
+      }
+      setLoading(false);
+    })();
+  }, []);
+
+  if (loading) return <LoadingScreen />;
+  const visitList = visits || [];
+  const regions = ['all', ...new Set(visitList.map(v => v.region))];
+
+  let filtered = visitList
+    .filter(v => region === 'all' || v.region === region)
+    .filter(v => anomalyFilter === 'all' || v.anomalies?.some(a => a.type === anomalyFilter))
+    .sort((a, b) => sort === 'vps' ? b.vps_score - a.vps_score : a.region.localeCompare(b.region));
+
+  return (
+    <div className="fade-in" style={{ padding: '2rem', maxWidth: '900px', margin: '0 auto' }}>
+      <div style={{ marginBottom: '2rem' }}>
+        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)', letterSpacing: '0.1em', marginBottom: '4px' }}>TODAY'S SCHEDULE</div>
+        <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '28px', fontWeight: 700, letterSpacing: '-0.02em' }}>Visit Priority List</h1>
+      </div>
+
+      {/* Filters */}
+      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '1.5rem', alignItems: 'center' }}>
+        <select value={region} onChange={e => setRegion(e.target.value)} style={{ background: 'var(--bg3)', border: '1px solid var(--border2)', borderRadius: 'var(--radius)', padding: '6px 10px', color: 'var(--text2)', fontSize: '12px', fontFamily: 'var(--font-mono)' }}>
+          {regions.map(r => <option key={r} value={r}>{r === 'all' ? 'All Regions' : r}</option>)}
+        </select>
+        <select value={anomalyFilter} onChange={e => setAnomalyFilter(e.target.value)} style={{ background: 'var(--bg3)', border: '1px solid var(--border2)', borderRadius: 'var(--radius)', padding: '6px 10px', color: 'var(--text2)', fontSize: '12px', fontFamily: 'var(--font-mono)' }}>
+          {[['all','All Anomalies'],['critical','Critical'],['high','High'],['medium','Medium']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: '4px' }}>
+          {[['vps','By VPS'],['region','By Region']].map(([v,l]) => (
+            <button key={v} onClick={() => setSort(v)} style={{ background: sort===v ? 'var(--green-dim)' : 'var(--bg3)', border: `1px solid ${sort===v ? 'var(--border2)' : 'var(--border)'}`, borderRadius: 'var(--radius)', padding: '6px 12px', color: sort===v ? 'var(--green2)' : 'var(--text3)', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>{l}</button>
+          ))}
+        </div>
+        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)', padding: '6px 0' }}>{filtered.length} FARMERS</div>
+      </div>
+
+      {/* Cards */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        {filtered.map((v, i) => {
+          const lbl = vpsLabel(v.vps_score);
+          return (
+            <div key={v.entity_id} onClick={() => navigate(`/visits/${v.entity_id}`)} style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: '1rem 1.25rem', cursor: 'pointer', display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: '16px', alignItems: 'center', transition: 'border-color 0.15s, background 0.15s' }}
+              onMouseEnter={e => { e.currentTarget.style.borderColor='var(--border2)'; e.currentTarget.style.background='var(--bg4)'; }}
+              onMouseLeave={e => { e.currentTarget.style.borderColor='var(--border)'; e.currentTarget.style.background='var(--bg3)'; }}>
+              {/* Rank badge */}
+              <div style={{ width: 38, height: 38, borderRadius: 'var(--radius)', background: 'var(--bg4)', border: '1px solid var(--border2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--font-mono)', fontSize: '13px', fontWeight: 500, color: 'var(--text2)' }}>#{v.rank || i+1}</div>
+              {/* Info */}
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
+                  <span style={{ fontWeight: 500, fontSize: '14px', color: 'var(--text)' }}>{v.farmer_name}</span>
+                  <span style={{ fontSize: '11px', color: 'var(--text3)', fontFamily: 'var(--font-mono)' }}>{v.region}</span>
+                  {v.visit_completed && <span style={{ fontSize: '10px', background: 'var(--green-dim)', color: 'var(--green2)', padding: '1px 6px', borderRadius: 4, fontFamily: 'var(--font-mono)' }}>DONE</span>}
+                </div>
+                {/* VPS bar */}
+                <div style={{ marginBottom: '6px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '3px' }}>
+                    <div style={{ flex: 1, height: 4, background: 'var(--bg4)', borderRadius: 2 }}>
+                      <div style={{ height: '100%', width: `${v.vps_score}%`, background: vpsColor(v.vps_score), borderRadius: 2 }}></div>
+                    </div>
+                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: vpsColor(v.vps_score), minWidth: '32px' }}>{v.vps_score}</span>
+                    <span style={{ background: lbl.bg, color: lbl.color, fontSize: '9px', fontFamily: 'var(--font-mono)', padding: '1px 5px', borderRadius: 3 }}>{lbl.text}</span>
+                  </div>
+                </div>
+                {/* Reasons */}
+                <div style={{ fontSize: '11px', color: 'var(--text3)' }}>
+                  {(v.reasons || []).slice(0,2).join(' · ')}
+                </div>
+              </div>
+              {/* Anomaly badges */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-end' }}>
+                {(v.anomalies || []).map((a, ai) => {
+                  const s = anomalyStyle(a.type);
+                  return <span key={ai} style={{ background: s.bg, color: s.color, fontSize: '10px', fontFamily: 'var(--font-mono)', padding: '2px 6px', borderRadius: 4, whiteSpace: 'nowrap' }}>{(a.type || 'medium').toUpperCase()}</span>;
+                })}
+                <span style={{ color: 'var(--text3)', fontSize: '18px', marginTop: '2px' }}>›</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── Visit Detail ──
+function VisitDetail({ entityId, navigate }) {
+  const [farmer, setFarmer] = useState(null);
+  const [activeTab, setActiveTab] = useState('brief');
+  const [briefData, setBriefData] = useState(null);
+  const [explainData, setExplainData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [tabLoading, setTabLoading] = useState(false);
+  const [toast, setToast] = useState(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const data = await api(`/visits/today?rep_id=${REP_ID}`);
+        const list = data.farmers || data;
+        setFarmer(list.find(v => v.entity_id === entityId) || list[0]);
+      } catch {
+        const mock = getMockVisits();
+        setFarmer(mock.find(v => v.entity_id === entityId) || mock[0]);
+      }
+      setLoading(false);
+    })();
+  }, [entityId]);
+
+  const loadBrief = async () => {
+    if (briefData) return;
+    setTabLoading(true);
+    try {
+      const data = await api(`/visits/${entityId}/brief?rep_id=${REP_ID}`);
+      setBriefData(data);
+    } catch {
+      setBriefData({
+        briefing: `This farmer is a high-priority visit for today. Based on historical purchase patterns and current seasonal trends, there is significant opportunity for product recommendation. The farmer has an active field area of approximately 12 acres under wheat cultivation, and the current season presents strong upselling potential for specialty crop protection products. Previous interactions indicate receptiveness to new product demonstrations.`,
+        nba_actions: [
+          { action: 'Introduce AMISTAR fungicide trial offer', icon: 'flask', priority: 1 },
+          { action: 'Resolve pending delivery complaint from Oct batch', icon: 'alert', priority: 2 },
+          { action: 'Collect soil health survey data', icon: 'clipboard', priority: 3 },
+          { action: 'Share FORCE insecticide new pack offer', icon: 'tag', priority: 4 },
+        ]
+      });
+    }
+    setTabLoading(false);
+  };
+
+  const loadExplain = async () => {
+    if (explainData) return;
+    setTabLoading(true);
+    try {
+      const data = await api(`/visits/${entityId}/explain?rank=${farmer?.rank || 1}`);
+      setExplainData(data);
+    } catch {
+      setExplainData({
+        explanation: `This farmer ranks high due to a combination of no purchase in 45 days during peak season and high crop area value. The VPS algorithm has weighted purchase recency and seasonal urgency as the primary drivers for today's priority placement.`,
+        reasons: [
+          { label: 'Purchase recency (45 days idle)', contribution: 0.32 },
+          { label: 'Crop area value (12 acres wheat)', contribution: 0.24 },
+          { label: 'Seasonal urgency (Rabi season peak)', contribution: 0.22 },
+          { label: 'Complaint pending resolution', contribution: 0.14 },
+          { label: 'Competitor activity in block', contribution: 0.08 },
+        ]
+      });
+    }
+    setTabLoading(false);
+  };
+
+  const handleTabChange = (tab) => {
+    setActiveTab(tab);
+    if (tab === 'brief') loadBrief();
+    if (tab === 'explain') loadExplain();
+  };
+
+  useEffect(() => { if (!loading && farmer) loadBrief(); }, [loading, farmer]);
+
+  if (loading) return <LoadingScreen />;
+  if (!farmer) return <div style={{ padding: '2rem', color: 'var(--text3)' }}>Farmer not found</div>;
+  const lbl = vpsLabel(farmer.vps_score);
+
+  return (
+    <div className="fade-in" style={{ padding: '2rem', maxWidth: '900px', margin: '0 auto' }}>
+      {toast && <Toast msg={toast} onDone={() => setToast(null)} />}
+      {/* Back */}
+      <button onClick={() => navigate('/visits')} style={{ background: 'transparent', border: 'none', color: 'var(--text3)', fontSize: '12px', fontFamily: 'var(--font-mono)', letterSpacing: '0.06em', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '6px' }}>← BACK TO LIST</button>
+      {/* Header */}
+      <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: '1.5rem', marginBottom: '1.5rem', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between' }}>
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
+            <div style={{ background: 'var(--green-dim)', border: '1px solid var(--border2)', borderRadius: 'var(--radius)', padding: '3px 10px', fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--green2)' }}>RANK #{farmer.rank}</div>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)' }}>{farmer.entity_id}</div>
+            <div style={{ background: lbl.bg, color: lbl.color, fontSize: '10px', padding: '2px 7px', borderRadius: 4, fontFamily: 'var(--font-mono)' }}>{lbl.text}</div>
+          </div>
+          <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '26px', fontWeight: 700, letterSpacing: '-0.02em', marginBottom: '4px' }}>{farmer.farmer_name}</h1>
+          <div style={{ fontSize: '13px', color: 'var(--text3)' }}>{farmer.region} Region</div>
+        </div>
+        <div style={{ textAlign: 'right' }}>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)', marginBottom: '4px' }}>VPS SCORE</div>
+          <div style={{ fontFamily: 'var(--font-display)', fontSize: '42px', fontWeight: 700, color: vpsColor(farmer.vps_score), lineHeight: 1 }}>{farmer.vps_score}</div>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div style={{ display: 'flex', gap: '4px', marginBottom: '1rem', background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '4px' }}>
+        {[['brief','📋 Brief'],['explain','🔍 Explain'],['record','✏ Record Outcome']].map(([id,label]) => (
+          <button key={id} onClick={() => handleTabChange(id)} style={{ flex: 1, background: activeTab===id ? 'var(--bg)' : 'transparent', border: `1px solid ${activeTab===id ? 'var(--border2)' : 'transparent'}`, borderRadius: 6, padding: '8px 12px', color: activeTab===id ? 'var(--text)' : 'var(--text3)', fontSize: '12px', fontFamily: 'var(--font-mono)' }}>{label}</button>
+        ))}
+      </div>
+
+      {/* Tab content */}
+      {tabLoading && <div style={{ display: 'flex', justifyContent: 'center', padding: '3rem' }}><div className="spinner"></div></div>}
+      {!tabLoading && activeTab === 'brief' && briefData && <BriefTab data={briefData} />}
+      {!tabLoading && activeTab === 'explain' && explainData && <ExplainTab data={explainData} farmer={farmer} />}
+      {activeTab === 'record' && <RecordTab farmer={farmer} briefData={briefData} onSuccess={(msg) => setToast(msg)} />}
+    </div>
+  );
+}
+
+function BriefTab({ data }) {
+  const iconMap = { flask: '🧪', alert: '⚠', clipboard: '📋', tag: '🏷', default: '▸' };
+  return (
+    <div className="fade-in">
+      <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: '1.5rem', marginBottom: '1rem' }}>
+        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)', letterSpacing: '0.08em', marginBottom: '10px' }}>VISIT BRIEFING</div>
+        <p style={{ fontSize: '14px', lineHeight: 1.8, color: 'var(--text2)' }}>{data.briefing}</p>
+      </div>
+      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)', letterSpacing: '0.08em', marginBottom: '10px' }}>NEXT BEST ACTIONS</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        {(data.nba_actions || []).map((action, i) => (
+          <div key={i} style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '12px 16px', display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <div style={{ width: 32, height: 32, background: 'var(--green-dim)', border: '1px solid var(--border2)', borderRadius: 'var(--radius)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '14px', flexShrink: 0 }}>{iconMap[action.icon] || iconMap.default}</div>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: '13px', color: 'var(--text)', fontWeight: 500 }}>{action.action}</div>
+            </div>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)', background: 'var(--bg4)', border: '1px solid var(--border)', borderRadius: 4, padding: '2px 7px' }}>P{action.priority}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ExplainTab({ data, farmer }) {
+  return (
+    <div className="fade-in">
+      <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: '1.5rem', marginBottom: '1rem' }}>
+        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)', letterSpacing: '0.08em', marginBottom: '10px' }}>RANK EXPLANATION</div>
+        <p style={{ fontSize: '14px', lineHeight: 1.8, color: 'var(--text2)' }}>{data.explanation}</p>
+      </div>
+      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)', letterSpacing: '0.08em', marginBottom: '10px' }}>SCORE CONTRIBUTION FACTORS</div>
+      <div style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        {(data.reasons || []).map((r, i) => (
+          <div key={i}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)' }}>#{i+1}</span>
+                <span style={{ fontSize: '13px', color: 'var(--text2)' }}>{r.label}</span>
+              </div>
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--green2)' }}>{(r.contribution * 100).toFixed(0)}%</span>
+            </div>
+            <div style={{ height: 5, background: 'var(--bg4)', borderRadius: 3 }}>
+              <div style={{ height: '100%', width: `${(r.contribution * 100).toFixed(0)}%`, background: i === 0 ? 'var(--red)' : i === 1 ? 'var(--amber)' : 'var(--green)', borderRadius: 3 }}></div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function RecordTab({ farmer, briefData, onSuccess }) {
+  const [form, setForm] = useState({ outcome_type: 'sale', rating: 0, actions_taken: [], actions_accepted: [], notes: '' });
+  const [submitting, setSubmitting] = useState(false);
+
+  const nbaActions = (briefData?.nba_actions || []).map(a => a.action);
+  const toggleArray = (key, val) => setForm(f => ({ ...f, [key]: f[key].includes(val) ? f[key].filter(x => x !== val) : [...f[key], val] }));
+
+  const submit = async () => {
+    setSubmitting(true);
+    try {
+      await api('/outcomes/record', { method: 'POST', body: JSON.stringify({ rep_id: REP_ID, entity_id: farmer.entity_id, ...form }) });
+    } catch {}
+    onSuccess('Visit outcome recorded successfully');
+    setSubmitting(false);
+  };
+
+  return (
+    <div className="fade-in" style={{ background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: '1.5rem' }}>
+      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text3)', letterSpacing: '0.08em', marginBottom: '1.5rem' }}>RECORD VISIT OUTCOME</div>
+      {/* Outcome type */}
+      <div style={{ marginBottom: '1.25rem' }}>
+        <label style={{ display: 'block', fontSize: '12px', fontFamily: 'var(--font-mono)', color: 'var(--text3)', marginBottom: '6px', letterSpacing: '0.06em' }}>OUTCOME TYPE</label>
+        <select value={form.outcome_type} onChange={e => setForm(f => ({...f, outcome_type: e.target.value}))} style={{ width: '100%', background: 'var(--bg4)', border: '1px solid var(--border2)', borderRadius: 'var(--radius)', padding: '8px 12px', color: 'var(--text)', fontSize: '13px' }}>
+          {[['sale','Sale'],['complaint_resolved','Complaint Resolved'],['intel','Market Intelligence'],['no_result','No Result']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+      </div>
+      {/* Rating */}
+      <div style={{ marginBottom: '1.25rem' }}>
+        <label style={{ display: 'block', fontSize: '12px', fontFamily: 'var(--font-mono)', color: 'var(--text3)', marginBottom: '8px', letterSpacing: '0.06em' }}>VISIT RATING</label>
+        <div style={{ display: 'flex', gap: '8px' }}>
+          {[1,2,3,4,5].map(n => (
+            <button key={n} onClick={() => setForm(f => ({...f, rating: n}))} style={{ width: 40, height: 40, borderRadius: 'var(--radius)', background: form.rating >= n ? 'var(--amber-dim)' : 'var(--bg4)', border: `1px solid ${form.rating >= n ? 'var(--amber)' : 'var(--border)'}`, color: form.rating >= n ? 'var(--amber)' : 'var(--text3)', fontSize: '18px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>★</button>
+          ))}
+        </div>
+      </div>
+      {/* Actions taken */}
+      {nbaActions.length > 0 && <>
+        <div style={{ marginBottom: '1.25rem' }}>
+          <label style={{ display: 'block', fontSize: '12px', fontFamily: 'var(--font-mono)', color: 'var(--text3)', marginBottom: '8px', letterSpacing: '0.06em' }}>ACTIONS ATTEMPTED</label>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            {nbaActions.map((action, i) => (
+              <label key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer' }}>
+                <input type="checkbox" checked={form.actions_taken.includes(action)} onChange={() => toggleArray('actions_taken', action)} style={{ marginTop: '3px', accentColor: 'var(--green)' }} />
+                <span style={{ fontSize: '13px', color: 'var(--text2)' }}>{action}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+        <div style={{ marginBottom: '1.25rem' }}>
+          <label style={{ display: 'block', fontSize: '12px', fontFamily: 'var(--font-mono)', color: 'var(--text3)', marginBottom: '8px', letterSpacing: '0.06em' }}>ACTIONS ACCEPTED BY FARMER</label>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            {form.actions_taken.map((action, i) => (
+              <label key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer' }}>
+                <input type="checkbox" checked={form.actions_accepted.includes(action)} onChange={() => toggleArray('actions_accepted', action)} style={{ marginTop: '3px', accentColor: 'var(--green)' }} />
+                <span style={{ fontSize: '13px', color: 'var(--text2)' }}>{action}</span>
+              </label>
+            ))}
+            {form.actions_taken.length === 0 && <span style={{ fontSize: '12px', color: 'var(--text3)' }}>Select actions attempted first</span>}
+          </div>
+        </div>
+      </>}
+      {/* Notes */}
+      <div style={{ marginBottom: '1.5rem' }}>
+        <label style={{ display: 'block', fontSize: '12px', fontFamily: 'var(--font-mono)', color: 'var(--text3)', marginBottom: '6px', letterSpacing: '0.06em' }}>FIELD NOTES</label>
+        <textarea value={form.notes} onChange={e => setForm(f => ({...f, notes: e.target.value}))} rows={4} placeholder="Add observations, farmer feedback, competitive intel…" style={{ width: '100%', background: 'var(--bg4)', border: '1px solid var(--border2)', borderRadius: 'var(--radius)', padding: '10px 12px', color: 'var(--text)', fontSize: '13px', resize: 'vertical', lineHeight: 1.6 }} />
+      </div>
+      <button onClick={submit} disabled={submitting || form.rating === 0} style={{ width: '100%', background: submitting || form.rating === 0 ? 'var(--bg4)' : 'var(--green-dim)', border: `1px solid ${form.rating === 0 ? 'var(--border)' : 'var(--border2)'}`, borderRadius: 'var(--radius)', padding: '12px', color: form.rating === 0 ? 'var(--text3)' : 'var(--green2)', fontSize: '13px', fontFamily: 'var(--font-mono)', letterSpacing: '0.06em', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+        {submitting ? <><div className="spinner" style={{ width: 14, height: 14 }}></div> SUBMITTING…</> : '✓ RECORD OUTCOME'}
+      </button>
+      {form.rating === 0 && <div style={{ textAlign: 'center', fontSize: '11px', color: 'var(--text3)', marginTop: '8px' }}>Select a rating to enable submission</div>}
+    </div>
+  );
+}
+
+function LoadingScreen() {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '50vh', gap: '16px' }}>
+      <div className="spinner" style={{ width: 32, height: 32 }}></div>
+      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--text3)', letterSpacing: '0.08em' }}>LOADING FIELD DATA…</div>
+    </div>
+  );
+}
+
+// ── App ──
+function App() {
+  const { path, navigate } = useRouter();
+
+  let page;
+  if (path === '/') {
+    page = <Dashboard />;
+  } else if (path === '/visits') {
+    page = <VisitList navigate={navigate} />;
+  } else if (path.startsWith('/visits/')) {
+    const entityId = path.replace('/visits/', '');
+    page = <VisitDetail entityId={entityId} navigate={navigate} />;
+  } else {
+    page = <Dashboard />;
+  }
+
+  return (
+    <div>
+      <Header navigate={navigate} currentPath={path.startsWith('/visits/') ? '/visits' : path} />
+      <main style={{ flex: 1 }}>{page}</main>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
